@@ -1,78 +1,64 @@
-/*
- * PIT STRATEGY · what kind of market is this?
- * The function classifies a market snapshot into one of three regimes:
- *   - "volatile"  : 20‑period ATR > 2% of the last price and a rising 14‑period RSI above 60.
- *   - "trending"  : 14‑period RSI is above 70 (strong up‑trend) or below 30 (strong down‑trend).
- *   - "ranging"   : none of the above conditions are met.
- *   - "unknown"   : if the snapshot does not contain enough candles.
- */
 import type { Snapshot } from "./racer.js";
 
 export type Regime = "trending" | "ranging" | "volatile" | "unknown";
 
-/**
- * Calculate the simple moving average of an array of numbers.
- */
-function sma(values: number[], period: number): number | null {
-  if (values.length < period) return null;
-  const sum = values.slice(-period).reduce((a, b) => a + b, 0);
-  return sum / period;
-}
+function ema(values: number[], period: number): number {
+  if (values.length < period) return 0;
 
-/**
- * Calculate the 14‑period RSI from close prices.
- */
-function rsi(closes: number[], period = 14): number | null {
-  if (closes.length < period + 1) return null;
-  let gains = 0;
-  let losses = 0;
-  for (let i = closes.length - period; i < closes.length; i++) {
-    const change = closes[i] - closes[i - 1];
-    if (change > 0) gains += change;
-    else losses -= change; // losses are positive
+  const k = 2 / (period + 1);
+  let result = values[0];
+
+  for (let i = 1; i < values.length; i++) {
+    result = values[i] * k + result * (1 - k);
   }
-  const avgGain = gains / period;
-  const avgLoss = losses / period;
-  if (avgLoss === 0) return 100;
-  const rs = avgGain / avgLoss;
-  return 100 - 100 / (1 + rs);
+
+  return result;
 }
 
-/**
- * Calculate the 20‑period ATR from candles.
- */
-function atr(candles: { h: number; l: number; c: number }[], period = 20): number | null {
-  if (candles.length < period + 1) return null;
+function atr(candles: Snapshot["candles"], period = 20): number {
+  if (candles.length < period + 1) return 0;
+
   const trs: number[] = [];
-  for (let i = 1; i < candles.length; i++) {
-    const prevClose = candles[i - 1].c;
-    const high = candles[i].h;
-    const low = candles[i].l;
-    const tr = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
-    trs.push(tr);
+
+  for (let i = candles.length - period; i < candles.length; i++) {
+    const current = candles[i];
+    const previous = candles[i - 1];
+
+    trs.push(
+      Math.max(
+        current.h - current.l,
+        Math.abs(current.h - previous.c),
+        Math.abs(current.l - previous.c)
+      )
+    );
   }
-  const sumTR = trs.slice(-period).reduce((a, b) => a + b, 0);
-  return sumTR / period;
+
+  return trs.reduce((sum, value) => sum + value, 0) / trs.length;
 }
 
 export function regimeOf(snap: Snapshot): Regime {
   const candles = snap.candles;
-  if (candles.length < 20) return "unknown";
+
+  if (candles.length < 30) return "unknown";
 
   const closes = candles.map(c => c.c);
-  const lastPrice = closes[closes.length - 1];
+  const price = closes[closes.length - 1];
 
-  const atrVal = atr(candles);
-  const rsiVal = rsi(closes);
+  if (!Number.isFinite(price) || price <= 0) return "unknown";
 
-  if (atrVal === null || rsiVal === null) return "unknown";
+  const atrValue = atr(candles);
+  if (!Number.isFinite(atrValue) || atrValue <= 0) return "unknown";
 
-  // Volatile regime: ATR > 2% of price and RSI rising above 60
-  if (atrVal > 0.02 * lastPrice && rsiVal > 60) return "volatile";
+  const atrPct = atrValue / price;
+  const ema8 = ema(closes.slice(-40), 8);
+  const ema21 = ema(closes.slice(-40), 21);
+  const trendGap = Math.abs(ema8 - ema21) / price;
 
-  // Trending regime: RSI strong (>70 up or <30 down)
-  if (rsiVal > 70 || rsiVal < 30) return "trending";
+  if (atrPct >= 0.015) return "volatile";
 
-  // Otherwise ranging
-  return "ranging";
+  if (trendGap < 0.0012 && atrPct < 0.004) {
+    return "ranging";
+  }
+
+  return "trending";
 }

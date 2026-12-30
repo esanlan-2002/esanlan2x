@@ -1,42 +1,78 @@
-/*
- * BRAKES · position size, stop and take‑profit.
- * The size is calculated so that each trade risks the same share of capital
- * (2 % of equity).  The risk is measured in terms of the 20‑period ATR: the
- * position size is the amount of BTC that would expose 2 % of equity to the
- * ATR value.  The stop is set at 1.5 × ATR and the take‑profit at 2 × ATR.
- * A daily loss limit is not implemented here – the decision logic must
- * keep track of the cumulative loss and stop trading when the limit is
- * reached.
- */
 import type { Snapshot } from "./racer.js";
 import type { Signal } from "./signal.js";
+import type { Regime } from "./regime.js";
 
-/**
- * Calculate the 20‑period ATR from the candle history.
- * @param candles array of candles, newest last
- */
-function atr20(candles: { h: number; l: number; c: number }[]): number {
-  const period = 20;
-  if (candles.length < period) return 0;
+function atr(
+  candles: Snapshot["candles"],
+  period = 20
+): number {
+  if (candles.length < period + 1) return 0;
+
   let sum = 0;
+
   for (let i = candles.length - period; i < candles.length; i++) {
-    const c = candles[i];
-    const prev = candles[i - 1];
-    const tr = Math.max(c.h - c.l, Math.abs(c.h - prev.c), Math.abs(c.l - prev.c));
+    const current = candles[i];
+    const previous = candles[i - 1];
+
+    const tr = Math.max(
+      current.h - current.l,
+      Math.abs(current.h - previous.c),
+      Math.abs(current.l - previous.c)
+    );
+
     sum += tr;
   }
+
   return sum / period;
 }
 
-export function sizeAndStops(snap: Snapshot, sig: Signal): { size: number; stop: number; take: number } {
-  const last = snap.candles[snap.candles.length - 1].c;
-  const dir = sig.bias === "long" ? 1 : -1;
-  const atr = atr20(snap.candles);
-  if (atr === 0) return { size: 0, stop: 0, take: 0 };
-  // risk 2 % of equity – assume equity is 1 for sizing unit; size expressed in BTC contracts
-  const riskShare = 0.02;
-  const size = (riskShare * last) / atr;
-  const stop = last - dir * 1.5 * atr;
-  const take = last + dir * 2 * atr;
+export function sizeAndStops(
+  snap: Snapshot,
+  sig: Signal,
+  regime: Regime
+): { size: number; stop: number; take: number } {
+  const candles = snap.candles;
+
+  if (candles.length < 21) {
+    return { size: 0, stop: 0, take: 0 };
+  }
+
+  const lastClose = candles[candles.length - 1].c;
+  const atrValue = atr(candles);
+
+  if (
+    !Number.isFinite(lastClose) ||
+    lastClose <= 0 ||
+    !Number.isFinite(atrValue) ||
+    atrValue <= 0
+  ) {
+    return { size: 0, stop: lastClose, take: lastClose };
+  }
+
+  const baseSize = 0.18 + sig.strength * 0.35;
+
+  let volatilityFactor = 1;
+
+  if (regime === "volatile") volatilityFactor = 0.55;
+  else if (regime === "ranging") volatilityFactor = 0.80;
+  else if (regime === "unknown") volatilityFactor = 0.65;
+
+  const atrPct = atrValue / lastClose;
+
+  if (atrPct >= 0.02) volatilityFactor *= 0.75;
+
+  const size = Math.max(
+    0,
+    Math.min(0.60, baseSize * volatilityFactor)
+  );
+
+  const direction = sig.bias === "long" ? 1 : -1;
+
+  const stopDistance = atrValue * 1.5;
+  const takeDistance = atrValue * 2;
+
+  const stop = lastClose - direction * stopDistance;
+  const take = lastClose + direction * takeDistance;
+
   return { size, stop, take };
 }

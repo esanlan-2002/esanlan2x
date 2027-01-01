@@ -1,78 +1,65 @@
 import type { Snapshot } from "./racer.js";
 import type { Signal } from "./signal.js";
-import type { Regime } from "./regime.js";
+import { features, regimeOf } from "./regime.js";
 
-function atr(
-  candles: Snapshot["candles"],
-  period = 20
-): number {
-  if (candles.length < period + 1) return 0;
-
-  let sum = 0;
-
-  for (let i = candles.length - period; i < candles.length; i++) {
-    const current = candles[i];
-    const previous = candles[i - 1];
-
-    const tr = Math.max(
-      current.h - current.l,
-      Math.abs(current.h - previous.c),
-      Math.abs(current.l - previous.c)
-    );
-
-    sum += tr;
-  }
-
-  return sum / period;
-}
+const BASE_TARGET = 0.20;
+const MIN_TARGET_SIZE = 0.10;
+const MAX_TARGET_SIZE = 1.00;
 
 export function sizeAndStops(
   snap: Snapshot,
-  sig: Signal,
-  regime: Regime
-): { size: number; stop: number; take: number } {
-  const candles = snap.candles;
+  sig: Signal
+): {
+  size: number;
+  stop: number;
+  take: number;
+} {
 
-  if (candles.length < 21) {
-    return { size: 0, stop: 0, take: 0 };
-  }
+  const zero = { size: 0, stop: 0, take: 0 };
 
-  const lastClose = candles[candles.length - 1].c;
-  const atrValue = atr(candles);
+  const f = features(snap);
+  const regime = regimeOf(snap);
 
   if (
-    !Number.isFinite(lastClose) ||
-    lastClose <= 0 ||
-    !Number.isFinite(atrValue) ||
-    atrValue <= 0
+    !f ||
+    sig.bias === "flat" ||
+    !Number.isFinite(sig.strength) ||
+    regime === "unknown" ||
+    regime === "volatile"
   ) {
-    return { size: 0, stop: lastClose, take: lastClose };
+    return zero;
   }
 
-  const baseSize = 0.18 + sig.strength * 0.35;
+  const dir = sig.bias === "long" ? 1 : -1;
 
-  let volatilityFactor = 1;
+  const conviction = sig.strength >= 0.8 ? 1.35 : 1;
 
-  if (regime === "volatile") volatilityFactor = 0.55;
-  else if (regime === "ranging") volatilityFactor = 0.80;
-  else if (regime === "unknown") volatilityFactor = 0.65;
+  const noise =
+    f.pct >= 0.025 ? 0.5 :
+    f.pct >= 0.018 ? 0.75 :
+    1;
 
-  const atrPct = atrValue / lastClose;
+  const raw =
+    BASE_TARGET *
+    conviction *
+    noise *
+    (regime === "ranging" ? 0.65 : 1);
 
-  if (atrPct >= 0.02) volatilityFactor *= 0.75;
+  const size =
+    Math.round(
+      Math.max(
+        MIN_TARGET_SIZE,
+        Math.min(MAX_TARGET_SIZE, raw)
+      ) * 100
+    ) / 100;
 
-  const size = Math.max(
-    0,
-    Math.min(0.60, baseSize * volatilityFactor)
-  );
-
-  const direction = sig.bias === "long" ? 1 : -1;
-
-  const stopDistance = atrValue * 1.5;
-  const takeDistance = atrValue * 2;
-
-  const stop = lastClose - direction * stopDistance;
-  const take = lastClose + direction * takeDistance;
-
-  return { size, stop, take };
+  return {
+    size,
+    stop:
+      f.last.c -
+      dir * f.atr * (regime === "ranging" ? 1.2 : 1.7),
+    take:
+      f.last.c +
+      dir * f.atr * (regime === "ranging" ? 1.5 : 2.3)
+  };
 }

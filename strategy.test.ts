@@ -1,0 +1,14 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { decide, targetForDecision, type Snapshot, type Decision } from "./racer.js";
+import { sizeAndStops } from "./risk.js";
+const snap: Snapshot={asset:"BTC",interval:"4h",candles:Array.from({length:120},(_,i)=>({t:i*14400000,o:100,h:120,l:80,c:100,v:1}))};
+const flat: Decision={action:"flat",size:0,stop:null,take:null,reason:"test"};
+test("reject 1m",async()=>assert.equal((await decide({...snap,interval:"1m"})).action,"flat"));
+test("reject 5m",async()=>assert.equal((await decide({...snap,interval:"5m"})).action,"flat"));
+test("reject short history",async()=>assert.equal((await decide({...snap,candles:[]})).action,"flat"));
+test("reject invalid prices",async()=>assert.equal((await decide({...snap,candles:snap.candles.map(c=>({...c,c:NaN}))})).action,"flat"));
+test("flat holds",()=>assert.equal(targetForDecision(flat),null));
+test("signed targets",()=>{assert.equal(targetForDecision({...flat,action:"long",size:.04}),.04);assert.equal(targetForDecision({...flat,action:"short",size:.04}),-.04);});
+test("cap",()=>assert.equal(targetForDecision({...flat,action:"long",size:2}),1));
+test("no sizing floor",()=>{const r=sizeAndStops(snap,{bias:"long",strength:.85,reason:"test"});assert.ok(r.size<.1&&r.size>0);});

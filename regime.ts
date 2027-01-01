@@ -1,64 +1,113 @@
 import type { Snapshot } from "./racer.js";
 
-export type Regime = "trending" | "ranging" | "volatile" | "unknown";
+export type Regime =
+  "trending" |
+  "ranging" |
+  "volatile" |
+  "unknown";
 
-function ema(values: number[], period: number): number {
-  if (values.length < period) return 0;
+function fit(y: number[]) {
+  const n = y.length;
+  const mx = (n - 1) / 2;
+  const my = y.reduce((a, b) => a + b, 0) / n;
 
-  const k = 2 / (period + 1);
-  let result = values[0];
+  let xx = 0;
+  let xy = 0;
+  let yy = 0;
 
-  for (let i = 1; i < values.length; i++) {
-    result = values[i] * k + result * (1 - k);
+  for (let i = 0; i < n; i++) {
+    const x = i - mx;
+    const d = y[i] - my;
+
+    xx += x * x;
+    xy += x * d;
+    yy += d * d;
   }
 
-  return result;
+  const slope = xy / xx;
+  const intercept = my - slope * mx;
+
+  const residuals = y.map(
+    (v, i) => v - (intercept + slope * i)
+  );
+
+  const sigma = Math.sqrt(
+    residuals.reduce((a, b) => a + b * b, 0) / n
+  );
+
+  return {
+    slope,
+    intercept,
+    sigma,
+    r2: yy > 0 ? Math.min(1, xy * xy / (xx * yy)) : 0
+  };
 }
 
-function atr(candles: Snapshot["candles"], period = 20): number {
-  if (candles.length < period + 1) return 0;
+// Log-price regression and residual analysis.
+// Exclude the last two candles from the regression fit.
+export function features(snap: Snapshot) {
+  const c = snap.candles;
 
-  const trs: number[] = [];
+  if (snap.interval !== "4h" || c.length < 55) {
+    return null;
+  }
 
-  for (let i = candles.length - period; i < candles.length; i++) {
-    const current = candles[i];
-    const previous = candles[i - 1];
+  const last = c.at(-1)!;
+  let tr = 0;
 
-    trs.push(
-      Math.max(
-        current.h - current.l,
-        Math.abs(current.h - previous.c),
-        Math.abs(current.l - previous.c)
-      )
+  for (let i = c.length - 20; i < c.length; i++) {
+    const b = c[i];
+    const p = c[i - 1];
+
+    tr += Math.max(
+      b.h - b.l,
+      Math.abs(b.h - p.c),
+      Math.abs(b.l - p.c)
     );
   }
 
-  return trs.reduce((sum, value) => sum + value, 0) / trs.length;
+  const atr = tr / 20;
+  const pct = atr / last.c;
+
+  if (!Number.isFinite(pct) || pct <= 0) {
+    return null;
+  }
+
+  const sample = c.slice(-26, -2).map(b => Math.log(b.c));
+  const line = fit(sample);
+
+  const scale = Math.max(line.sigma, 0.35 * pct);
+
+  const zPrev =
+    (Math.log(c.at(-2)!.c) -
+    (line.intercept + 24 * line.slope)) / scale;
+
+  const z =
+    (Math.log(last.c) -
+    (line.intercept + 25 * line.slope)) / scale;
+
+  const drift = 24 * line.slope / pct;
+
+  return {
+    atr,
+    pct,
+    z,
+    zPrev,
+    drift,
+    r2: line.r2,
+    last,
+    previous: c.at(-2)!
+  };
 }
 
 export function regimeOf(snap: Snapshot): Regime {
-  const candles = snap.candles;
+  const f = features(snap);
 
-  if (candles.length < 30) return "unknown";
+  if (!f) return "unknown";
 
-  const closes = candles.map(c => c.c);
-  const price = closes[closes.length - 1];
+  if (f.pct >= 0.035) return "volatile";
 
-  if (!Number.isFinite(price) || price <= 0) return "unknown";
-
-  const atrValue = atr(candles);
-  if (!Number.isFinite(atrValue) || atrValue <= 0) return "unknown";
-
-  const atrPct = atrValue / price;
-  const ema8 = ema(closes.slice(-40), 8);
-  const ema21 = ema(closes.slice(-40), 21);
-  const trendGap = Math.abs(ema8 - ema21) / price;
-
-  if (atrPct >= 0.015) return "volatile";
-
-  if (trendGap < 0.0012 && atrPct < 0.004) {
-    return "ranging";
-  }
-
-  return "trending";
+  return f.r2 >= 0.40 && Math.abs(f.drift) >= 1.5
+    ? "trending"
+    : "ranging";
 }

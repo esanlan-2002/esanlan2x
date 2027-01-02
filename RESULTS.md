@@ -1,237 +1,49 @@
-# ESANLAN2X — Strategy Research and Validation
+# ESANLAN2X — Results and validation
 
-## 1. Strategy Overview
+Date: 2027-01-02 (Vietnam time).
+Baseline: repository commit cc3b4b1141c7151225e3d36bfc6480de2fa9d287.
 
-ESANLAN2X uses a multi-indicator directional strategy
-combining EMA8, EMA21, RSI, Momentum and ATR-based
-position sizing.
+## Observed workflow
+Completed runs 53152534797, 53188682158 and 53223698386: 180 market evaluations, 3 logged fills (all ETH), 2/1/0 fills respectively. BTC and SOL repeatedly reported no confirmed residual reversal. ETH later reported trend residual extended or invalidated. No live fills for the candidate are claimed.
 
-Supported markets:
-- BTC
-- ETH
-- SOL
+## Changes
+- Retain the 24-bar log-price regression excluding the last two bars, normalized slope, R-squared, residual bands and ATR20 regime classification.
+- Add confirmed three-bar regression continuation; stricter fit/drift in volatile regimes; mean reversion only in ranging conditions.
+- Valid neutral signals target zero; invalid data or risk calculations return HOLD. Existing positions may close when a valid neutral signal arrives. This differs from the old indefinite HOLD behavior.
+- Closed 4h bars, 15-minute polling, 61-second order spacing, unchanged SDK, signature format, key mapping and workflow.
+- Base 0.20x at strength 0.60 and ATR/price 0.018 before cap; no forced floor; cap 1.00x. Actual effective sizing is lower than the cap.
+- Already-held target is acknowledged without counting it as a fill; genuine API errors remain errors.
+- Stop/take levels are informational, not exchange-enforced.
 
-The strategy evaluates closed 4-hour candles while
-checking market conditions every 15 minutes.
+## Deterministic tests
+Node v24.24.0: TypeScript compile of arena, strategy, backtest and test imports passed.
+Strategy tests: 12 passed, 0 failed.
+Mocked API responses: 6 passed, 0 failed (success, unchanged acknowledgement with/without period, 429, 401, 500). No wallet or live orders used.
 
-## 2. Strategy Configuration
+## Historical replay (archived market data)
+Source: existing Hyperliquid public 4h candleSnapshot archives, collected 2027-01-01; exact hashes below. Two independently initialized monthly UTC windows, November and December 2026. Previous 55–120 closed bars only at each decision; next-open execution, 0.05% assumed one-way turnover fee and final flatten fee. Baseline retains its target on flat; candidate exits on valid neutral. Drawdown sampled at 4h boundaries. No funding history, slippage, liquidation, intrabar stops, exchange fills, or independent held-out validation. These are replay outcomes, not live trades or practice laps.
 
-| Parameter | Value |
-|---|---|
-| Candle timeframe | 4h |
-| Evaluation interval | 15 minutes |
-| Fast EMA | 8 |
-| Slow EMA | 21 |
-| Momentum confirmation | Enabled |
-| RSI confirmation | Enabled |
-| ATR risk adjustment | Enabled |
-| Base target | 0.20x |
-| Absolute target cap | 1.00x |
-| Current formula maximum | 0.34x |
-| Mandatory minimum target | None |
-| Neutral signal behavior | HOLD |
-| Execution mode | Direct trading |
+| Month | Market | Entries old/new | Target changes old/new | Active bars old/new | Return % old/new | Max drawdown % old/new |
+|---|---|---:|---:|---:|---:|---:|
+| 2026-11 | BTC | 9 / 27 | 27 / 68 | 172 / 60 | 6.0542 / 2.7361 | 1.3823 / 1.0442 |
+| 2026-11 | ETH | 9 / 29 | 31 / 76 | 172 / 63 | 1.8018 / 2.2114 | 2.6046 / 2.5313 |
+| 2026-11 | SOL | 8 / 27 | 41 / 81 | 180 / 73 | 3.9149 / 2.9257 | 2.1382 / 1.1718 |
+| 2026-12 | BTC | 9 / 27 | 28 / 67 | 182 / 64 | -4.1408 / -1.1189 | 4.9895 / 2.3802 |
+| 2026-12 | ETH | 9 / 30 | 29 / 74 | 182 / 57 | -2.8088 / -2.3127 | 4.0543 / 3.1338 |
+| 2026-12 | SOL | 9 / 36 | 30 / 82 | 184 / 61 | -3.3583 / -3.3343 | 3.7683 / 3.5502 |
 
-## 3. Strategy Rationale
+Entries count transitions from zero to nonzero or direction reversal. Changes include entries, exits and resizing, excluding final accounting flatten. Total entries 53 -> 176; target changes 186 -> 448. Max sampled drawdown improved in 6/6 asset-months; returns improved in 4/6 and declined in 2/6. Candidate lost money in all three December samples. More changes do not imply improved profitability.
 
-EMA8 and EMA21 provide directional trend information.
+Archive SHA-256:
+- BTC: df6560960853ddc29e52de09287b00e2abfe9a343d6976c5f1a5a8f51b8ac6de
+- ETH: 6138e8dcc38792ec76f532032e1aa5b89f4346372019255845124c15aecd2efc
+- SOL: aa4a1cf2c2ea865a0d652b24704c3fea9abd454a8a8b7f338ca0ade16e11b1bd
 
-RSI and Momentum provide additional confirmation
-of market direction and movement strength.
+## Reproduce
+After npm install:
+- npx tsx --test strategy.test.ts
+- npx tsx backtest.ts BTC path/to/BTC.json 2026-11-01 2026-12-01
+- Repeat for ETH and SOL and the December window; use the baseline commit for old metrics.
 
-ATR-based sizing adjusts exposure according to
-market volatility rather than forcing a fixed
-position size across all market conditions.
-
-The strategy retains its original indicator
-combination while improving consistency between
-live execution and historical evaluation.
-
-## 4. Changes from the Previous Version
-
-| Component | Previous | Updated |
-|---|---|---|
-| Live candle timeframe | 1m | 4h |
-| Backtest timeframe | 4h | 4h |
-| Evaluation interval | 15m | 15m |
-| Position sizing | ATR-based risk | Flexible target sizing |
-| Mandatory sizing floor | None | None |
-| Neutral decision | Previous mapping | HOLD |
-| Automated strategy tests | Not available | Added |
-| Execution | Direct trading | Direct trading |
-
-The live strategy and historical evaluation now
-use the same candle timeframe.
-
-The original EMA, RSI and Momentum characteristics
-are retained.
-
-## 5. Risk Management
-
-The base target is 0.20x.
-
-The absolute per-market exposure cap is 1.00x.
-The current sizing formula has a reported maximum
-of 0.34x under its existing parameters.
-
-Position sizes below 0.10x are permitted.
-
-No mandatory minimum exposure is imposed when
-market conditions justify a smaller target.
-
-Neutral signals preserve existing exposure rather
-than automatically generating unnecessary exits.
-
-The absolute exposure cap is a safety boundary,
-not a required trading target.
-
-## 6. Market Data Integrity
-
-The updated strategy is designed to use closed
-4-hour candles.
-
-Unsupported candle intervals are rejected.
-
-Insufficient or invalid market data must not
-generate a new directional order.
-
-Live execution and historical evaluation should
-use consistent candle handling to reduce
-timeframe-related discrepancies.
-
-## 7. Deterministic Strategy Validation
-
-Previously reported test results:
-
-| Test | Reported result |
-|---|---|
-| Reject 1-minute candles | PASS |
-| Reject 5-minute candles | PASS |
-| Insufficient candle history | PASS |
-| Invalid market data | PASS |
-| Neutral signal preserves exposure | PASS |
-| LONG and SHORT target mapping | PASS |
-| Maximum target enforcement | PASS |
-| Targets below 0.10x permitted | PASS |
-
-Reported total: 8/8 passed.
-
-These results refer to the previous local validation
-report and have not been independently rerun for
-this document revision.
-
-TypeScript syntax validation: previously reported
-as passed.
-
-Full-project TypeScript type checking: pending.
-
-## 8. Historical Backtest Methodology
-
-Proposed evaluation dataset:
-- Source: Hyperliquid historical market data
-- Markets: BTC, ETH and SOL
-- Timeframe: closed 4-hour candles
-- November 2026 evaluation window
-- December 2026 evaluation window
-
-The baseline and updated strategies should be
-evaluated using identical historical data,
-execution assumptions and transaction costs.
-
-The replay should avoid look-ahead bias and use
-only information available at the decision time.
-
-Metrics to record:
-- Net return
-- Maximum drawdown
-- Number of target changes
-- Trading frequency
-- Transaction costs
-- Final simulated equity
-
-## 9. Historical Backtest Results
-
-| Period | Market | Return | Max drawdown | Target changes |
-|---|---|---|---|---|
-| Nov 2026 | BTC | Pending | Pending | Pending |
-| Nov 2026 | ETH | Pending | Pending | Pending |
-| Nov 2026 | SOL | Pending | Pending | Pending |
-| Dec 2026 | BTC | Pending | Pending | Pending |
-| Dec 2026 | ETH | Pending | Pending | Pending |
-| Dec 2026 | SOL | Pending | Pending | Pending |
-
-Historical replay results have not yet been
-verified for the updated strategy.
-
-No profitability or drawdown improvement is
-claimed without measured evidence.
-
-## 10. Baseline Comparison
-
-The primary structural improvements are:
-
-- Consistent 4-hour candle usage.
-- Flexible volatility-adjusted exposure.
-- No mandatory minimum target.
-- Reduced unnecessary neutral-signal exits.
-- Automated validation of target mapping.
-- Preservation of the original indicator design.
-
-Quantitative performance comparison remains
-pending historical replay.
-
-## 11. Practice and Live Validation
-
-| Market | Practice result |
-|---|---|
-| BTC | Pending |
-| ETH | Pending |
-| SOL | Pending |
-
-Local strategy tests are not equivalent to
-completed Arena Garage Practice Laps.
-
-Live order acceptance, heartbeat reliability
-and workflow handover require separate validation.
-
-## 12. Execution Architecture
-
-The Racer operates directly through a single
-trading workflow.
-
-Monitor-only mode is not required.
-
-The updated configuration supports RACER_KEY
-and legacy AGENT_KEY compatibility.
-
-Market conditions are evaluated every 15 minutes.
-
-The trading timeframe remains 4 hours regardless
-of the evaluation frequency.
-
-## 13. Known Limitations
-
-- Historical profitability is not yet verified.
-- Funding and slippage require explicit modeling.
-- Live fills may differ from simulated execution.
-- Position targets are stored in process memory.
-- Workflow restarts may repeat existing targets.
-- Full-project type checking remains pending.
-- Arena Quality Check has not been verified.
-- Historical performance does not guarantee
-  future trading results.
-
-## 14. Conclusion
-
-The updated ESANLAN2X strategy establishes a
-consistent 4-hour evaluation framework while
-retaining its original EMA, RSI and Momentum
-characteristics.
-
-Flexible sizing, neutral-position preservation
-and deterministic validation improve the
-structural consistency of the implementation.
-
-Further historical replay and Arena practice
-validation are required before drawing
-quantitative performance conclusions.
+## Practice and live
+No local practice, Garage laps or live runs of this candidate have been completed. Verify live logs and Quality Check after publishing.

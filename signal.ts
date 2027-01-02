@@ -5,96 +5,130 @@ export type Signal = {
   bias: "long" | "short" | "flat";
   strength: number;
   reason: string;
+  hold?: boolean;
 };
 
 export function signal(
   snap: Snapshot,
   regime: Regime
 ): Signal {
-
-  const flat = (reason: string): Signal => ({
+  const flat = (
+    reason: string,
+    hold = false
+  ): Signal => ({
     bias: "flat",
     strength: 0,
-    reason
+    reason,
+    hold
   });
 
   const f = features(snap);
 
-  if (!f || regime === "unknown" || regime === "volatile") {
-    return flat("Insufficient data or extreme ATR");
-  }
-
-  const funded = (bias: "long" | "short") =>
-    !Number.isFinite(snap.funding) ||
-    (
-      bias === "long"
-        ? snap.funding! <= 0.0006
-        : snap.funding! >= -0.0006
+  if (!f || regime === "unknown") {
+    return flat(
+      "Invalid regression data; keep existing target",
+      true
     );
+  }
 
   const emit = (
     bias: "long" | "short",
     strength: number,
     reason: string
-  ): Signal =>
-    funded(bias)
-      ? { bias, strength, reason }
-      : flat("Funding crowding blocks " + bias);
-
-  if (regime === "trending") {
+  ): Signal => {
+    const funding = snap.funding;
 
     if (
-      f.drift > 0 &&
-      f.z >= -1.1 &&
-      f.z <= 1.6
+      Number.isFinite(funding) &&
+      (
+        bias === "long"
+          ? funding! > 0.0006
+          : funding! < -0.0006
+      )
+    ) {
+      return flat("Funding crowding blocks " + bias);
+    }
+
+    return { bias, strength, reason };
+  };
+
+  const {
+    z,
+    zPrev,
+    drift,
+    r2,
+    last,
+    previous
+  } = f;
+
+  const prior = snap.candles.at(-4)!;
+  const momentum = Math.log(last.c / prior.c);
+
+  const direction = drift > 0 ? 1 : -1;
+  const bias = direction > 0 ? "long" : "short";
+
+  const alignedZ = direction * z;
+  const alignedMomentum = direction * momentum;
+
+  if (
+    regime === "trending" &&
+    alignedZ >= -1.1 &&
+    alignedZ <= 1.6
+  ) {
+    return emit(
+      bias,
+      r2 >= 0.70 ? 0.8 : 0.6,
+      "Established regression trend; residual inside core band"
+    );
+  }
+
+  const volatile = regime === "volatile";
+
+  const trendConfirmed =
+    r2 >= (volatile ? 0.45 : 0.25) &&
+    Math.abs(drift) >= (volatile ? 1.3 : 0.85) &&
+    alignedMomentum > 0 &&
+    alignedZ >= -0.8 &&
+    alignedZ <= 2.2;
+
+  if (trendConfirmed) {
+    return emit(
+      bias,
+      r2 >= 0.70 ? 0.8 : 0.6,
+      "Regression continuation confirmed by 3-bar movement" +
+      (volatile ? "; volatile" : "")
+    );
+  }
+
+  if (regime === "ranging") {
+    if (
+      zPrev <= -1.2 &&
+      z > zPrev &&
+      z < 0 &&
+      last.c > previous.c
     ) {
       return emit(
         "long",
-        f.r2 >= 0.70 ? 0.8 : 0.6,
-        "Positive regression slope; residual inside trend band"
+        0.5,
+        "Lower residual reversal toward fitted mean"
       );
     }
 
     if (
-      f.drift < 0 &&
-      f.z <= 1.1 &&
-      f.z >= -1.6
+      zPrev >= 1.2 &&
+      z < zPrev &&
+      z > 0 &&
+      last.c < previous.c
     ) {
       return emit(
         "short",
-        f.r2 >= 0.70 ? 0.8 : 0.6,
-        "Negative regression slope; residual inside trend band"
+        0.5,
+        "Upper residual reversal toward fitted mean"
       );
     }
-
-    return flat("Trend residual extended or invalidated");
   }
 
-  if (
-    f.zPrev <= -1.5 &&
-    f.z > f.zPrev &&
-    f.z < 0 &&
-    f.last.c > f.previous.c
-  ) {
-    return emit(
-      "long",
-      0.5,
-      "Lower residual reversal toward fitted mean"
-    );
-  }
-
-  if (
-    f.zPrev >= 1.5 &&
-    f.z < f.zPrev &&
-    f.z > 0 &&
-    f.last.c < f.previous.c
-  ) {
-    return emit(
-      "short",
-      0.5,
-      "Upper residual reversal toward fitted mean"
-    );
-  }
-
-  return flat("No confirmed residual reversal");
+  return flat(
+    "No valid regression entry; neutral target"
+  );
 }

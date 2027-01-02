@@ -7,44 +7,20 @@ const MAX_SIZE = 1.00;
 const REFERENCE_ATR = 0.018;
 
 export function sizeAndStops(
-  snap: Snapshot,
-  sig: Signal
-): {
-  size: number;
-  stop: number;
-  take: number;
-} {
+  snap: Snapshot, sig: Signal
+): { size: number; stop: number; take: number } {
   const f = features(snap);
-
-  if (
-    !f ||
-    sig.bias === "flat" ||
-    !Number.isFinite(sig.strength) ||
-    sig.strength <= 0 ||
-    !Number.isFinite(f.pct) ||
-    f.pct <= 0
-  ) {
-    return {
-      size: 0,
-      stop: 0,
-      take: 0
-    };
+  if (!f || sig.bias === "flat" || !Number.isFinite(sig.strength) ||
+      sig.strength <= 0 || !Number.isFinite(f.pct) || f.pct <= 0) {
+    return { size: 0, stop: 0, take: 0 };
   }
 
-  const strength =
-    Math.min(1, sig.strength) / 0.60;
+  const strength = Math.min(1, sig.strength) / 0.60;
+  const volScale = Math.min(1.5, REFERENCE_ATR / f.pct);
+  const size = Math.min(MAX_SIZE, BASE_SIZE * strength * volScale);
+  const dir = sig.bias === "long" ? 1 : -1;
 
-  const volScale =
-    Math.min(1.5, REFERENCE_ATR / f.pct);
-
-  const size = Math.min(
-    MAX_SIZE,
-    BASE_SIZE * strength * volScale
-  );
-
-  const dir =
-    sig.bias === "long" ? 1 : -1;
-
+  // Informational levels; Arena's target order does not submit stop orders.
   return {
     size,
     stop: f.last.c - dir * 1.5 * f.atr,
